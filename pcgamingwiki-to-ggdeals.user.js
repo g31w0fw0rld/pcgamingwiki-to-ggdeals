@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCGamingWiki to GGDeals Link Generator
 // @namespace    https://www.gg.deals/
-// @version      1.2.7
+// @version      1.2.8
 // @description  A GG.deals link for PCGamingWiki. You finish reading whether a game runs well and the next question is what it costs — and "Availability" lists the stores that sell it without a single price. Two buttons go there: one straight to the game's GG.deals page, one to a title search for when that direct guess misses, each saying which it is in the wiki's own tooltip. It adds nothing else. The rest is in the repository.
 // @icon         data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAAATlBMVEU3WJjN1eWbrMxAX5yKncNFZJ+NoMRkfa89XZuWp8ladapzird5j7qUpsg6W5phe66Blr5PbKTDzeBqg7JJZ6G8x920wdmrudRvhrWltNFJFKfyAAABH0lEQVRYhe3X63KDIBAFYBCV2yIQbGre/0UL2tp4yYQs6Uwm9fz2fMNsmMxCyJE/j2oFIVpb3yDKHZcnShkhdZVinOaqz6/b1KZXwBRZQ1A5J/+g31kB41ny2whg2X4U8O5M18kHOvjctB8Cmr360wAJrpXzT4kA2vSFaLyyQeOBKQIH9KwMGGdXO9DBKjRQlQzxTYCahxYNmAEg/rmJyUIAPxeJecWLAJIuEgYwyrMiIMalb0APAQtUYIOpsENc5n8CxnuvS4B0kfgLAd0BvAAgDuB9AXYqBOKWurNn7gLsBhDjN9vmDLAhB4jp4bIF5O+WeBdI4xguK2CZu0CM4PsPjvRygVtDXKWzafWfgXZ88mR2r4zx0RWbOcc+gssXXnUUFMzn1xYAAAAASUVORK5CYII=
 // @author       g31w0fw0rld
@@ -57,14 +57,53 @@
     // =============================================
 
     /**
-     * Extrae el nombre del juego desde el título de la página,
-     * eliminando el sufijo " - PCGamingWiki..." y normalizando la puntuación.
+     * Lector de la configuración que MediaWiki deja en la página: `mw.config` si ya
+     * está, o si no `RLCONF`, el objeto en línea del <head> del que mw.config sale
+     * al arrancar (el arranque de MediaWiki es asíncrono, así que mw puede no
+     * existir todavía cuando corre el script). null si no hay ninguno de los dos.
+     * @returns {((key: string) => any)|null} Función que lee una clave, o null.
+     */
+    function wikiConfig() {
+        const mwConfig = window.mw?.config;
+        if (mwConfig && typeof mwConfig.get === 'function') return (key) => mwConfig.get(key);
+        const rlconf = window.RLCONF;
+        if (rlconf && typeof rlconf === 'object') return (key) => rlconf[key];
+        return null;
+    }
+
+    /**
+     * Nombre del artículo que se está leyendo, o null si esta vista no es la
+     * lectura de un artículo.
+     *
+     * Sale de `wgTitle` y no de document.title porque el título de la pestaña
+     * cambia con la vista: un diff y la previsualización de una edición pintan el
+     * artículo entero —encabezado Availability incluido—, pero la pestaña dice
+     * «Difference between revisions of …» o «Editing …», y esas palabras acababan
+     * dentro del enlace. En esas vistas, y fuera del espacio de nombres principal
+     * (el de los artículos), no se pinta nada. Sin configuración de MediaWiki que
+     * leer queda el respaldo de siempre: el título de la pestaña sin su sufijo.
+     * @returns {string|null} Nombre del artículo, o null si no hay que pintar.
+     */
+    function readArticleTitle() {
+        const fromTab = () => document.title.replace(PCGW_TITLE_SUFFIX, '').trim();
+        const get = wikiConfig();
+        if (!get) return fromTab();
+        if (get('wgAction') !== 'view') return null;
+        if (get('wgDiffNewId')) return null;
+        if (get('wgNamespaceNumber') !== 0) return null;
+        return String(get('wgTitle') || '').trim() || fromTab();
+    }
+
+    /**
+     * Extrae el nombre del juego (ver readArticleTitle) y normaliza la puntuación.
      * Genera dos formatos: kebab-case para URL directa y palabras separadas
      * por '+' para búsqueda.
-     * @returns {{ kebab: string, search: string }} URLs formateadas para GGDeals.
+     * @returns {{ kebab: string, search: string }|null} URLs formateadas para
+     *     GGDeals, o null si esta vista no es la lectura de un artículo.
      */
     function extractGameTitle() {
-        const rawTitle = document.title.replace(PCGW_TITLE_SUFFIX, '').trim();
+        const rawTitle = readArticleTitle();
+        if (rawTitle === null) return null;
         const cleanTitle = rawTitle
             // Descomponer y quitar los acentos antes de filtrar: \w es ASCII, asi
             // que SPECIAL_CHARS_REGEX se comía la vocal acentuada entera y
@@ -400,7 +439,9 @@
      * y los inserta junto al encabezado "Availability" de la wiki.
      */
     function init() {
-        const { kebab, search } = extractGameTitle();
+        const titles = extractGameTitle();
+        if (!titles) return;
+        const { kebab, search } = titles;
 
         const directBtn = createLinkButton(
             DIRECT_LABEL, DIRECT_LABEL_SHORT, `${GGDEALS_GAME_URL}${kebab}`, DIRECT_TOOLTIP);
